@@ -5,6 +5,8 @@ the GitHub Action's `v0` tag always points at the latest 0.x release.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-28
+
 ### Added
 - End-of-life warnings in `scan`/`unmanaged`: RDS and Aurora MySQL/PostgreSQL engine versions (standard and
   extended support dates from `rds:DescribeDBMajorEngineVersions`), EKS Kubernetes versions
@@ -234,7 +236,8 @@ First release on PyPI.
 - Markdown, CSV, JSON and HTML output. `-o` may repeat, and each file's extension picks its format.
 - Claude skill and Cursor rule.
 
-[Unreleased]: https://github.com/orchesterra/cloud-drift-report/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/orchesterra/cloud-drift-report/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/orchesterra/cloud-drift-report/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/orchesterra/cloud-drift-report/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/orchesterra/cloud-drift-report/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/orchesterra/cloud-drift-report/compare/v0.7.1...v0.8.0
