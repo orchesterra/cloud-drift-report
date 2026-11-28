@@ -115,7 +115,9 @@ def load_baseline(path: str) -> list[dict[str, Any]] | None:
         doc = json.load(fh)
     if not isinstance(doc, dict) or not isinstance(doc.get("findings", []), list):
         raise ValueError(f"{path} is not a cloud-drift-report JSON report")
-    return doc.get("findings", [])
+    eol_doc = doc.get("end_of_life") if isinstance(doc.get("end_of_life"), dict) else {}
+    eol_rows = [eol_dict(d) for d in eol_doc.get("findings") or [] if isinstance(d, dict)]
+    return list(doc.get("findings", [])) + eol_rows
 
 
 def compare(current: list[dict[str, Any]], baseline: list[dict[str, Any]]) -> tuple[list, list]:
@@ -133,6 +135,18 @@ def strip_values(d: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+EOL_ACTION = "end of life"
+
+
+def eol_dict(d: dict[str, Any]) -> dict[str, Any]:
+    """An end-of-life finding (EolFinding.as_dict or the JSON report's end_of_life rows) as a notify row."""
+    out = dict(d)
+    out.setdefault("source", "aws")
+    out["action"] = EOL_ACTION
+    out["kind"] = "eol"
+    return out
+
+
 def kind_label(d: dict[str, Any]) -> str:
     action = d.get("action", "")
     if action == dr.UNMANAGED:
@@ -142,6 +156,12 @@ def kind_label(d: dict[str, Any]) -> str:
 
 def what_changed(d: dict[str, Any], values: bool) -> str:
     action = d.get("action", "")
+    if action == EOL_ACTION:
+        status = d.get("status", "")
+        when = d.get("ends", "")
+        if when:
+            when = (" (ended " if status == "past end of life" else " (ends ") + when + ")"
+        return f"{d.get('version', '')}: {status}{when}".strip(": ")
     if action == dr.DELETED:
         return "deleted outside IaC"
     if action == dr.UNMANAGED:
@@ -182,6 +202,8 @@ def build_summary(r: dr.Report, args, baseline: list[dict[str, Any]] | None = No
         if f.source == "terraform":
             d["location"] = _shown_path(d.get("location", ""))
         current.append(d if values else strip_values(d))
+    eol_rows = [eol_dict(f.as_dict()) for f in r.eol.sorted()] if r.eol is not None else []
+    current += eol_rows
     new = resolved = None
     if baseline is not None:
         new, resolved = compare(current, [b if values else strip_values(b) for b in baseline])
@@ -189,10 +211,17 @@ def build_summary(r: dr.Report, args, baseline: list[dict[str, Any]] | None = No
     for d in current:
         kinds[kind_label(d)] = kinds.get(kind_label(d), 0) + 1
     states = list(dict.fromkeys(d["state_source"] for d in current if d.get("state_source")))
-    title = ("Not in IaC" if r.source == "aws" else "Drift report") + f": {_shown_target(r)}"
+    title = ("End of life" if r.eol_only else "Not in IaC" if r.source == "aws" else "Drift report") + f": {_shown_target(r)}"
+    severity = {k: 0 for k in r.counts()}
+    for d in current:
+        if d.get("severity") in severity:
+            severity[d["severity"]] += 1
+    headline = r.noun()
+    if eol_rows and not r.eol_only:
+        headline += f"; {len(eol_rows)} past or near end of life"
     return {
         "title": title, "source": r.source, "target": _shown_target(r), "generated_at": r.generated_at,
-        "headline": r.noun(), "total": len(current), "severity": r.counts(), "kinds": kinds,
+        "headline": headline, "total": len(current), "severity": severity, "kinds": kinds,
         "states": states, "incomplete": r.incomplete_line(), "ignored": len(r.ignored),
         "findings": current, "new": new, "resolved": resolved, "values": values,
         "run_url": run_url(env), "footer": dr.FOOTER, "product_url": dr.PRODUCT_URL,

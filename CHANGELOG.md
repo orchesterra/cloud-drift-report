@@ -5,6 +5,13 @@ the GitHub Action's `v0` tag always points at the latest 0.x release.
 
 ## [Unreleased]
 
+### Fixed
+- `--notify` now covers end-of-life results: an `--eol-only` scan sends when something is past or near end of
+  life, a `scan` with end-of-life rows lists them after the not-in-IaC findings, and `--notify-on change` compares
+  them with the baseline report's `end_of_life` section. Each row reads like "python3.10: past end of life (ended
+  2026-10-31)".
+- The HTML end-of-life table says "ended" rather than "ends" for a date that has passed.
+
 ## [0.10.0] - 2026-11-28
 
 ### Added
