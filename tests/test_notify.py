@@ -335,3 +335,47 @@ def test_not_in_iac_kinds_and_scope():
     text = json.dumps(notify.slack_payload(s), ensure_ascii=False)
     assert "Account: 111122223333 (us-east-1)" in text
     assert "`b` high · aws_s3_bucket · us-east-1 · idle and not in IaC: arn:aws:s3:::b" in text
+
+
+# --- end-of-life results ---------------------------------------------------------------
+
+def eol_report(only=True):
+    import eol
+    lam = eol.EolFinding(service="lambda", type="aws_lambda_function", address="orders-api",
+                         physical_id="arn:aws:lambda:us-east-1:111122223333:function:orders-api",
+                         location="us-east-1", version="python3.10", status=eol.PAST, ends="2026-10-31",
+                         explanation="deprecated")
+    db = eol.EolFinding(service="rds", type="aws_db_instance", address="billing",
+                        physical_id="arn:aws:rds:us-east-1:111122223333:db:billing", location="us-east-1",
+                        version="postgres 13.20", status=eol.SOON, ends="2027-02-28", explanation="soon")
+    return dr.Report([], "aws", "111122223333 (us-east-1)", eol=eol.EolResult(findings=[lam, db]), eol_only=only)
+
+
+def test_eol_only_results_are_sent(hook):
+    logs = []
+    assert send(eol_report(), logs, notify=["slack", "webhook"], slack_webhook_url=hook.url("/s"),
+                webhook_url=hook.url("/w")) == 0
+    slack = hook.requests[0][2].decode()
+    assert "2 resources past or near end of life" in slack and "End of life:" in slack
+    assert "python3.10: past end of life (ended 2026-10-31)" in slack
+    assert "postgres 13.20: ends within 90 days (ends 2027-02-28)" in slack
+    note = json.loads(hook.requests[1][2])["notification"]
+    assert note["summary"].startswith("2 resources past or near end of life: high 1, medium 0, low 1")
+
+
+def test_eol_rows_join_a_not_in_iac_scan(hook):
+    r = eol_report(only=False)
+    send(r, notify=["slack"], slack_webhook_url=hook.url())
+    assert "0 resources not in IaC; 2 past or near end of life" in hook.requests[0][2].decode()
+
+
+def test_eol_change_reads_the_baseline_section(hook, tmp_path):
+    base = write_baseline(tmp_path, eol_report())
+    logs = []
+    assert send(eol_report(), logs, notify=["slack"], notify_on="change", baseline=base,
+                slack_webhook_url=hook.url()) == 0
+    assert hook.requests == [] and "no new or resolved" in logs[-1]
+    r = eol_report()
+    r.eol.findings.pop()  # the RDS row is now resolved
+    send(r, notify=["slack"], notify_on="change", baseline=base, slack_webhook_url=hook.url())
+    assert "0 new, 1 resolved" in hook.requests[0][2].decode()

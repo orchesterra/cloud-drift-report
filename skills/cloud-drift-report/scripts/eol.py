@@ -511,7 +511,7 @@ def html_section(res: EolResult) -> str:
     rows = "".join(
         f"<tr data-sev={f.severity}><td><span class='sev {f.severity}'>{f.severity.upper()}</span></td>"
         f"<td>{e(f.status)}</td><td><code>{e(f.address)}</code><div class=type>{e(f.location)}</div>"
-        f"<div class=type>{e(f.type)}</div></td><td>{e(f.version)}<div class=type>ends {e(f.ends)}</div></td>"
+        f"<div class=type>{e(f.type)}</div></td><td>{e(f.version)}<div class=type>{'ended' if f.status == PAST else 'ends'} {e(f.ends)}</div></td>"
         f"<td>{e(_cost(f))}</td><td>{e(f.explanation)}</td></tr>" for f in res.sorted())
     body = f"<h2>{TITLE}</h2><p class=meta>{e(summary_line(res))}</p>"
     if res.notes:
