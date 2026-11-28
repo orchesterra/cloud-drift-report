@@ -5,6 +5,8 @@ the GitHub Action's `v0` tag always points at the latest 0.x release.
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-11-28
+
 ### Fixed
 - `--notify` now covers end-of-life results: an `--eol-only` scan sends when something is past or near end of
   life, a `scan` with end-of-life rows lists them after the not-in-IaC findings, and `--notify-on change` compares
@@ -243,7 +245,8 @@ First release on PyPI.
 - Markdown, CSV, JSON and HTML output. `-o` may repeat, and each file's extension picks its format.
 - Claude skill and Cursor rule.
 
-[Unreleased]: https://github.com/orchesterra/cloud-drift-report/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/orchesterra/cloud-drift-report/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/orchesterra/cloud-drift-report/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/orchesterra/cloud-drift-report/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/orchesterra/cloud-drift-report/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/orchesterra/cloud-drift-report/compare/v0.8.0...v0.9.0
