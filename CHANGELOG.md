@@ -15,6 +15,12 @@ the GitHub Action's `v0` tag always points at the latest 0.x release.
   price when it can't be read). A section in Markdown, HTML, JSON (`end_of_life`) and CSV, and the SARIF rule
   `drift/end-of-life`. `--eol-only` runs only this check; `--no-eol` skips it. `.driftignore` and
   `.driftreport.yml` apply. A service that can't be read is listed under "Not checked".
+- Terragrunt: `tf --dir` runs through Terragrunt when the folder has a `terragrunt.hcl` (one unit) or a
+  `root.hcl` (a stack), with OpenTofu as the tf path. `--all` checks every unit under the folder with
+  `run --all` / `run-all` and reports them together; each finding records its `unit` (JSON, Markdown, HTML,
+  SARIF location `<unit>/terragrunt.hcl`). Works with the redesigned CLI (0.78 and later, `run -- plan`,
+  `--tf-path`) and the older one (`run-all`, `--terragrunt-tfpath`), picked from `terragrunt --version`.
+  `--terragrunt` / `--no-terragrunt` override the detection and `--terragrunt-bin` picks the binary.
 
 ## [0.9.1] - 2026-11-28
 
