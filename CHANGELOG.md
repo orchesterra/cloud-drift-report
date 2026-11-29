@@ -5,6 +5,10 @@ the GitHub Action's `v0` tag always points at the latest 0.x release.
 
 ## [Unreleased]
 
+### Changed
+- Markdown and HTML reports end with a one-line link to the GitHub repo ("Found this useful? A GitHub star helps
+  others find it"). JSON, CSV, SARIF and notifications are unchanged.
+
 ## [0.10.1] - 2026-11-28
 
 ### Fixed

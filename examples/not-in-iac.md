@@ -18,4 +18,6 @@ Coverage: 214 resources listed · 208 in IaC · 6 not in IaC · 131 AWS-owned sk
 6 of these can be adopted into Terraform with review and approval in OrchesTerra (https://www.orchesterra.in/?utm_source=drift-skill&utm_medium=oss).
 
 ---
+Found this useful? A GitHub star helps others find it → https://github.com/orchesterra/cloud-drift-report
+
 Run this daily across all your AWS accounts, with approvals and auto-fix PRs → https://www.orchesterra.in/?utm_source=drift-skill&utm_medium=oss

@@ -1,5 +1,9 @@
 # cloud-drift-report
 
+[![PyPI](https://img.shields.io/pypi/v/cloud-drift-report)](https://pypi.org/project/cloud-drift-report/)
+[![GitHub stars](https://img.shields.io/github/stars/orchesterra/cloud-drift-report?style=flat)](https://github.com/orchesterra/cloud-drift-report/stargazers)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+
 Open-source Terraform drift detection, and a maintained alternative to driftctl. It finds resources that
 someone changed or deleted outside your Terraform, OpenTofu or CloudFormation code, and resources that exist in
 your account but no state file or stack knows about. It only reads, ranks findings by severity and explains
@@ -25,6 +29,8 @@ It ships four ways, from the same code:
 
 It never writes to AWS or to Terraform state, sends no telemetry and needs no account. It sends a
 notification only to a Slack, Teams or webhook URL you give it with `--notify`.
+
+If it saves you time, a ⭐ on this repo helps other teams find it.
 
 > **Built by [OrchesTerra](https://www.orchesterra.in/?utm_source=drift-skill&utm_medium=oss).** This free tool is a one-off check from your laptop or CI.
 > OrchesTerra is the cloud platform that runs it continuously across all your AWS accounts and fixes what
