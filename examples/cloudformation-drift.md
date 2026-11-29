@@ -16,4 +16,6 @@ Stacks checked: payments-api (DRIFTED), batch-jobs (DRIFTED), network (IN_SYNC)
 4 of these can be fixed with a pull request in OrchesTerra (https://www.orchesterra.in/?utm_source=drift-skill&utm_medium=oss).
 
 ---
+Found this useful? A GitHub star helps others find it → https://github.com/orchesterra/cloud-drift-report
+
 Run this daily across all your AWS accounts, with approvals and auto-fix PRs → https://www.orchesterra.in/?utm_source=drift-skill&utm_medium=oss

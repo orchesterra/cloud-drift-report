@@ -39,6 +39,8 @@ __version__ = "0.10.1"
 
 PRODUCT_URL = "https://www.orchesterra.in/?utm_source=drift-skill&utm_medium=oss"
 FOOTER = f"Run this daily across all your AWS accounts, with approvals and auto-fix PRs → {PRODUCT_URL}"
+REPO_URL = "https://github.com/orchesterra/cloud-drift-report"
+STAR_LINE = f"Found this useful? A GitHub star helps others find it → {REPO_URL}"
 
 SEVERITIES = ("high", "medium", "low")
 FILENAME_HINT = ".driftignore"
@@ -726,7 +728,7 @@ def render_markdown(r: Report) -> str:
         import eol
         return "\n".join([f"# End of life: {r.target}", "", f"Source: AWS account scan · Generated: {r.generated_at}"]
                          + (["", r.ignored_line()] if r.ignored else []) + eol.markdown(r.eol)[2:]
-                         + ["", "---", FOOTER, ""])
+                         + ["", "---", STAR_LINE, "", FOOTER, ""])
     out = [f"# {'Not in IaC' if r.source == 'aws' else 'Drift report'}: {r.target}", "",
            f"Source: {'AWS account scan' if r.source == 'aws' else r.source} · Generated: {r.generated_at}", ""]
     if r.incomplete:
@@ -762,7 +764,7 @@ def render_markdown(r: Report) -> str:
     if r.eol is not None:
         import eol
         out += eol.markdown(r.eol)
-    out += ["", "---", FOOTER, ""]
+    out += ["", "---", STAR_LINE, "", FOOTER, ""]
     return "\n".join(out)
 
 
@@ -865,8 +867,10 @@ const s=b.dataset.sev;document.querySelectorAll('tbody tr').forEach(r=>{r.hidden
 
 
 def _linkify(text: str) -> str:
-    url = html.escape(PRODUCT_URL)
-    return html.escape(text).replace(url, f'<a href="{url}">orchesterra.in</a>')
+    out = html.escape(text)
+    for url, label in ((PRODUCT_URL, "orchesterra.in"), (REPO_URL, "github.com/orchesterra/cloud-drift-report")):
+        out = out.replace(html.escape(url), f'<a href="{html.escape(url)}">{label}</a>')
+    return out
 
 
 def render_html(r: Report) -> str:
@@ -919,7 +923,7 @@ def render_html(r: Report) -> str:
         import eol
         section = eol.html_section(r.eol)
         body = checked + section if r.eol_only else body + section
-    footer_html = _linkify(FOOTER)
+    footer_html = f"{_linkify(STAR_LINE)}<br>{_linkify(FOOTER)}"
     return (
         "<!doctype html><html lang=en><head><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width,initial-scale=1'>"

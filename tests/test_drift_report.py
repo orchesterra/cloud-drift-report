@@ -312,8 +312,14 @@ def test_html_is_self_contained_and_escaped(report):
     page = dr.render_html(report)
     assert page.startswith("<!doctype html>")
     assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page
-    assert "http" not in page.replace(dr.PRODUCT_URL.replace("&", "&amp;"), "")  # no external assets
+    assert "http" not in page.replace(dr.PRODUCT_URL.replace("&", "&amp;"), "").replace(dr.REPO_URL, "")  # no external assets
     assert "prefers-color-scheme:dark" in page
+
+
+def test_star_line_only_in_human_formats(report):
+    assert dr.STAR_LINE in dr.render_markdown(report)
+    assert f'<a href="{dr.REPO_URL}">' in dr.render_html(report)
+    assert dr.REPO_URL not in json.dumps(json.loads(dr.render_json(report)))
 
 
 # --- CLI -----------------------------------------------------------------
