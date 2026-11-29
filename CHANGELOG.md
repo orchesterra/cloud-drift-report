@@ -5,6 +5,8 @@ the GitHub Action's `v0` tag always points at the latest 0.x release.
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-11-30
+
 ### Changed
 - Markdown and HTML reports end with a one-line link to the GitHub repo ("Found this useful? A GitHub star helps
   others find it"). JSON, CSV, SARIF and notifications are unchanged.
@@ -249,7 +251,8 @@ First release on PyPI.
 - Markdown, CSV, JSON and HTML output. `-o` may repeat, and each file's extension picks its format.
 - Claude skill and Cursor rule.
 
-[Unreleased]: https://github.com/orchesterra/cloud-drift-report/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/orchesterra/cloud-drift-report/compare/v0.10.2...HEAD
+[0.10.2]: https://github.com/orchesterra/cloud-drift-report/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/orchesterra/cloud-drift-report/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/orchesterra/cloud-drift-report/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/orchesterra/cloud-drift-report/compare/v0.9.0...v0.9.1
