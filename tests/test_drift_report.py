@@ -333,14 +333,84 @@ def test_cli_plan_json_formats(tmp_path, capsys):
     assert "Drift report" in capsys.readouterr().out
 
 
-def test_cli_share_never_uses_the_network(capsys, monkeypatch, tmp_path):
+class _FakeResponse:
+    def __init__(self, doc):
+        self._body = json.dumps(doc).encode()
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+SHARED = {"url": "https://app.orchesterra.in/shared-report/tok123tok123tok123tok123", "token": "tok123tok123tok123tok123",
+          "delete_key": "del456", "expires_at": "2027-01-04T10:00:00+00:00"}
+
+
+def _capture_upload(monkeypatch, response=SHARED):
+    import urllib.request
+    sent = []
+
+    def fake_urlopen(req, timeout=None):
+        sent.append(req)
+        if isinstance(response, Exception):
+            raise response
+        return _FakeResponse(response)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    return sent
+
+
+def test_share_uploads_the_json_report_and_prints_the_link(capsys, monkeypatch, tmp_path):
+    sent = _capture_upload(monkeypatch)
+    summary, output = tmp_path / "summary.md", tmp_path / "output.txt"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    assert dr.main(["terraform", "--plan-json", str(FIXTURE), "--share"]) == 0  # not a terminal: no prompt
+    assert len(sent) == 1 and sent[0].full_url == dr.SHARE_API and sent[0].get_method() == "POST"
+    doc = json.loads(sent[0].data)
+    assert doc["tool"] == "cloud-drift-report" and doc["findings"]
+    assert sent[0].get_header("User-agent") == f"cloud-drift-report/{dr.__version__}"
+    err = capsys.readouterr().err
+    assert f"Shared: {SHARED['url']}" in err
+    assert "X-Delete-Key: del456" in err and "2027-01-04" in err
+    assert SHARED["url"] in summary.read_text()
+    assert output.read_text() == f"share-url={SHARED['url']}\n"
+
+
+def test_share_asks_first_in_a_terminal(capsys, monkeypatch):
+    sent = _capture_upload(monkeypatch)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
+    assert dr.main(["terraform", "--plan-json", str(FIXTURE), "--share"]) == 0
+    assert sent == []
+    assert "Nothing was uploaded" in capsys.readouterr().err
+    monkeypatch.setattr("builtins.input", lambda _prompt: "y")
+    assert dr.main(["terraform", "--plan-json", str(FIXTURE), "--share"]) == 0
+    assert len(sent) == 1
+    monkeypatch.setattr("builtins.input", lambda _prompt: pytest.fail("asked despite --yes"))
+    assert dr.main(["terraform", "--plan-json", str(FIXTURE), "--share", "--yes"]) == 0
+    assert len(sent) == 2
+
+
+def test_share_failure_keeps_the_exit_code(capsys, monkeypatch):
+    import urllib.error
+    _capture_upload(monkeypatch, urllib.error.URLError("no route"))
+    assert dr.main(["terraform", "--plan-json", str(FIXTURE), "--share"]) == 0
+    assert dr.main(["terraform", "--plan-json", str(FIXTURE), "--share", "--fail-on-drift"]) == 2
+    assert "--share failed" in capsys.readouterr().err
+
+
+def test_without_share_nothing_is_uploaded(capsys, monkeypatch, tmp_path):
     import socket
     monkeypatch.setattr(socket, "socket", lambda *a, **k: pytest.fail("network used"))
-    assert dr.main(["terraform", "--plan-json", str(FIXTURE), "--share"]) == 0
-    err = capsys.readouterr().err
-    assert "Nothing was uploaded" in err and dr.IMPORT_URL in err
     out = tmp_path / "r.json"
-    assert dr.main(["terraform", "--plan-json", str(FIXTURE), "-f", "json", "-o", str(out), "--share"]) == 0
+    assert dr.main(["terraform", "--plan-json", str(FIXTURE), "-f", "json", "-o", str(out)]) == 0
     assert f"drop {out} on {dr.IMPORT_URL}" in capsys.readouterr().err
 
 
