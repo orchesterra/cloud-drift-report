@@ -5,6 +5,8 @@ the GitHub Action's `v0` tag always points at the latest 0.x release.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-05
+
 ### Added
 - `--share` now uploads the report and prints a private link (30 days) to send your team; anyone with it can open
   the report without an account and save it to a free OrchesTerra workspace. It asks first in a terminal (`--yes`
