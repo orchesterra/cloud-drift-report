@@ -5,6 +5,12 @@ the GitHub Action's `v0` tag always points at the latest 0.x release.
 
 ## [Unreleased]
 
+### Added
+- `--share` now uploads the report and prints a private link (30 days) to send your team; anyone with it can open
+  the report without an account and save it to a free OrchesTerra workspace. It asks first in a terminal (`--yes`
+  skips that) and prints a command that deletes the link. The GitHub Action has a `share` input and a `share-url`
+  output. Without `--share`, nothing is uploaded.
+
 ## [0.10.2] - 2026-11-30
 
 ### Changed

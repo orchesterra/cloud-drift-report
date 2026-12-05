@@ -31,7 +31,7 @@ Below, `DRIFT` means `python3 <this skill folder>/scripts/drift_report.py` or `c
   for or handle access keys yourself. In Terraform mode, `--profile` sets `AWS_PROFILE` for the AWS provider.
   To check another account, `cloudformation` and `unmanaged` take `--role-arn <arn>` (plus `--external-id`
   if the role's trust policy asks for one). Use a role the user names; never guess account IDs or ARNs.
-- Do not upload the report anywhere. `--share` only prints a link to OrchesTerra's import page and makes no network call; the user drops the JSON file there themselves if they want to.
+- Do not upload the report anywhere unless the user asks for a shareable link. `--share` uploads the report to OrchesTerra and prints a private link (30 days); use it only when the user asks to share the report, and tell them it uploads resource names, IDs and changed values.
 - Add `--notify` (Slack, Teams or webhook) only when the user asks for it and gives the URL or its environment
   variable; never put webhook URLs or secrets in files. Leave `--notify-values` off unless they ask.
 

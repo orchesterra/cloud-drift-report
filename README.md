@@ -28,7 +28,8 @@ It ships four ways, from the same code:
 - a **GitHub Action** (`orchesterra/cloud-drift-report@v0`)
 
 It never writes to AWS or to Terraform state, sends no telemetry and needs no account. It sends a
-notification only to a Slack, Teams or webhook URL you give it with `--notify`.
+notification only to a Slack, Teams or webhook URL you give it with `--notify`, and uploads a report only when you
+pass `--share`.
 
 If it saves you time, a ⭐ on this repo helps other teams find it.
 
@@ -567,18 +568,34 @@ Regenerate them with `python3 examples/generate.py`.
   `lambda:ListFunctions`. State files
   are read in memory and never printed or saved.
 - Network: only your cloud's APIs, plus the Slack, Teams or webhook URLs you name with `--notify`. Messages
-  leave attribute values out unless you add `--notify-values`.
+  leave attribute values out unless you add `--notify-values`. `--share` uploads the JSON report to
+  api.orchesterra.in, and only when you pass it.
 - Uses your own credentials (see [Credentials](#credentials)). The AWS managed `ReadOnlyAccess` policy is enough, plus
   `cloudformation:DetectStackDrift` for CloudFormation drift and whatever read permissions your Terraform
   provider needs to refresh.
 
-## See a report in OrchesTerra
+## Share a report with your team
 
-Save the report as JSON (`-f json -o report.json`) and drop the file on OrchesTerra's
+Add `--share` to upload the report and get a private link you can send to your team:
+
+```bash
+cloud-drift-report unmanaged --region us-east-1 --share
+# Shared: https://app.orchesterra.in/shared-report/…
+```
+
+- Anyone with the link can view the report for 30 days, without an account. Links are not listed or indexed.
+- In a terminal it asks before uploading; `--yes` skips the question. In CI, `--share` itself is the consent.
+- It uploads what the JSON report holds: resource names, IDs, types and changed attribute values. Values Terraform
+  marks sensitive stay masked.
+- It also prints a `curl` command that deletes the link straight away.
+- In the GitHub Action, set `share: true`. The link goes to the job summary and the `share-url` output. The link
+  shows in the job log, so leave it off in public repositories.
+
+Whoever opens the link can save the report to a free [OrchesTerra](https://www.orchesterra.in/?utm_source=drift-skill&utm_medium=oss)
+workspace and connect the account to keep it up to date. Without `--share`, nothing is uploaded: you can still drop
+a JSON report (`-f json -o report.json`) on OrchesTerra's
 [import page](https://app.orchesterra.in/cloud-operations?section=settings&tab=import-report&utm_source=drift-skill&utm_medium=oss)
-(free 14-day trial). It shows as a read-only snapshot, and you can connect the account to keep it up to date and
-fix findings from there. The CLI never uploads anything itself: when it writes a JSON report it prints the link,
-and `--share` prints the same instructions.
+yourself.
 
 ## Why we built it
 

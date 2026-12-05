@@ -27,6 +27,12 @@ inputs:
     description: "Artifact name for the reports"
     required: false
     default: "cloud-drift-report"
+  share:
+    description: >
+      Upload the report to OrchesTerra and put a private link (30 days) in the job summary and the share-url output.
+      Off by default. The link shows in the job log and summary, so leave it off in public repositories.
+    required: false
+    default: "false"
   notify:
     description: "Where to send a summary: slack, teams and/or webhook, separated by spaces or commas (default: nowhere)"
     required: false
@@ -53,6 +59,9 @@ inputs:
     default: ""
 
 outputs:
+  share-url:
+    description: "Link to the shared report, when share is true"
+    value: ${{ steps.report.outputs.share-url }}
   findings:
     description: "Number of drifted resources (or resources not in IaC)"
     value: ${{ steps.report.outputs.findings }}
@@ -86,6 +95,7 @@ runs:
         OUT: ${{ runner.temp }}/cloud-drift-report
         NOTIFY: ${{ inputs.notify }}
         NOTIFY_ON: ${{ inputs.notify-on }}
+        SHARE: ${{ inputs.share }}
         IN_SLACK_URL: ${{ inputs.slack-webhook-url }}
         IN_TEAMS_URL: ${{ inputs.teams-webhook-url }}
         IN_WEBHOOK_URL: ${{ inputs.webhook-url }}
@@ -108,6 +118,9 @@ runs:
         done
         if [ -n "$NOTIFY_ON" ]; then
           notify_args+=(--notify-on "$NOTIFY_ON")
+        fi
+        if [ "$SHARE" = "true" ]; then
+          notify_args+=(--share --yes)
         fi
         set +e
         # ARGS is split on spaces on purpose so several flags can be passed in one input.

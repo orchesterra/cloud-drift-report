@@ -1223,13 +1223,77 @@ def import_hint(json_path: str) -> str:
             "(you upload it yourself; this tool sends nothing).")
 
 
-def share_report(json_paths: list[str]) -> None:
-    """--share prints how to open the report in OrchesTerra. It makes no network call and uploads nothing."""
-    if json_paths:
-        print(import_hint(json_paths[0]), file=sys.stderr)
-    else:
-        print("--share: save the report as JSON (-f json -o report.json), then drop it on "
-              f"{IMPORT_URL}. Nothing was uploaded.", file=sys.stderr)
+SHARE_API = os.environ.get("CLOUD_DRIFT_REPORT_SHARE_API",
+                           "https://api.orchesterra.in/api/public/shared-reports")
+SHARE_TTL_DAYS = 30
+
+
+def _confirm_share(report: "Report", size: int) -> bool:
+    print(f"--share uploads this report ({report.noun()}, {max(1, size // 1024)} KB) to OrchesTerra and prints a "
+          f"private link that anyone you send it to can open for {SHARE_TTL_DAYS} days. It holds resource names, "
+          "IDs, types and the changed attribute values; values Terraform marks sensitive stay masked.",
+          file=sys.stderr)
+    if not (sys.stdin.isatty() and sys.stderr.isatty()):
+        return True  # CI or a pipe: passing --share is the consent
+    try:
+        answer = input("Upload it? [y/N] ")
+    except EOFError:
+        return False
+    return answer.strip().lower() in ("y", "yes")
+
+
+def share_report(report: "Report", assume_yes: bool = False) -> str | None:
+    """--share: upload the JSON report (only on this flag) and print a link to it. Returns the link."""
+    import urllib.error
+    import urllib.request
+
+    if report.eol_only:
+        print("--share: end-of-life reports can't be shared yet. Nothing was uploaded.", file=sys.stderr)
+        return None
+    body = render_json(report).encode("utf-8")
+    if not assume_yes and not _confirm_share(report, len(body)):
+        print(f"Nothing was uploaded. To share it yourself, drop the JSON report on {IMPORT_URL}", file=sys.stderr)
+        return None
+    req = urllib.request.Request(SHARE_API, data=body, method="POST", headers={
+        "Content-Type": "application/json", "User-Agent": f"cloud-drift-report/{__version__}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 (fixed https URL)
+            doc = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode("utf-8")).get("detail")
+        except Exception:
+            detail = None
+        print(f"--share failed ({exc.code}): {detail or exc.reason}. The report is still on disk/stdout.",
+              file=sys.stderr)
+        return None
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        print(f"--share failed: {exc}. The report is still on disk/stdout.", file=sys.stderr)
+        return None
+    url, token, key = doc.get("url"), doc.get("token"), doc.get("delete_key")
+    print(f"Shared: {url}", file=sys.stderr)
+    print(f"Send the link to your team. It expires {str(doc.get('expires_at', ''))[:10]}; anyone with it can view "
+          "the report, and can save it to a free OrchesTerra workspace.", file=sys.stderr)
+    if token and key:
+        print(f"To delete it now: curl -X DELETE -H 'X-Delete-Key: {key}' {SHARE_API}/{token}", file=sys.stderr)
+    _github_summary_link(url)
+    return url
+
+
+def _github_summary_link(url: str | None) -> None:
+    """In GitHub Actions, put the link in the job summary and the step's share-url output."""
+    if not url:
+        return
+    for var, line in (("GITHUB_STEP_SUMMARY", f"\n**Shared drift report:** {url}\n"),
+                      ("GITHUB_OUTPUT", f"share-url={url}\n")):
+        path = os.environ.get(var)
+        if not path:
+            continue
+        try:
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(line)
+        except OSError:
+            pass
 
 
 def add_role_args(parser: argparse.ArgumentParser) -> None:
@@ -1257,7 +1321,9 @@ def build_parser() -> argparse.ArgumentParser:
                              "(default: .driftignore in --dir and in the current directory)")
     common.add_argument("--no-ignore", action="store_true", help="report everything, ignoring any .driftignore")
     common.add_argument("--share", action="store_true",
-                        help="print how to open the JSON report in OrchesTerra (uploads nothing)")
+                        help="upload the report to OrchesTerra and print a private link to send your team "
+                             "(asks first in a terminal; the link expires in 30 days)")
+    common.add_argument("--yes", "-y", action="store_true", help="don't ask before --share uploads")
     common.add_argument("--config", metavar="FILE",
                         help=f"read defaults from this file (default: {CONFIG_NAMES[0]} in --dir or the current directory)")
     common.add_argument("--no-config", action="store_true", help=f"don't read {CONFIG_NAMES[0]}")
@@ -1694,7 +1760,7 @@ def main(argv: list[str] | None = None) -> int:
     if report.incomplete:
         print(f"warning: {report.incomplete_line()}", file=sys.stderr)
     if args.share:
-        share_report(json_paths)
+        share_report(report, assume_yes=args.yes)
     elif json_paths and report.findings:
         print(import_hint(json_paths[0]), file=sys.stderr)
     if notify.run(report, args):

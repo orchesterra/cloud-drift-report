@@ -27,7 +27,7 @@ Claude reads `skills/cloud-drift-report/SKILL.md` and Cursor reads `cursor/rules
   `show -json` and `state pull`. Never add `apply`, `import`, `refresh`, state writes, or any AWS call that
   creates, changes or deletes something. CloudFormation `DetectStackDrift` is the one allowed exception.
 - No telemetry and no network calls other than the user's own cloud APIs and the notification URLs the user
-  names with `--notify` (`scripts/notify.py`; attribute values stay out of messages unless `--notify-values`). `--share` only prints how to open the JSON report in OrchesTerra; the CLI never uploads anything.
+  names with `--notify` (`scripts/notify.py`; attribute values stay out of messages unless `--notify-values`). `--share` uploads the JSON report to api.orchesterra.in (POST /api/public/shared-reports) and prints the link; nothing else is ever uploaded.
 - Never print or save state file contents or credentials.
 - Standard library plus `boto3` only. Python 3.10+.
 - Keep the report footer and the OrchesTerra lines as they are.
