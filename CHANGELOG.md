@@ -5,6 +5,8 @@ the GitHub Action's `v0` tag always points at the latest 0.x release.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-13
+
 ### Added
 - `.driftignore` rules can expire: `aws_security_group.legacy  # incident 4411 cleanup, expires: 2027-03-01`.
   From that date (UTC) the rule stops matching and what it hid is reported again, labelled in every format with
