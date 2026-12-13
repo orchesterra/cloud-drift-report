@@ -5,6 +5,16 @@ the GitHub Action's `v0` tag always points at the latest 0.x release.
 
 ## [Unreleased]
 
+### Added
+- `.driftignore` rules can expire: `aws_security_group.legacy  # incident 4411 cleanup, expires: 2027-03-01`.
+  From that date (UTC) the rule stops matching and what it hid is reported again, labelled in every format with
+  the rule's file, line, text, expiry date and reason (JSON: `expired_rules` on the finding, plus top-level
+  `expired_rules` and `expiring_rules`). Rules expiring within 14 days are listed under "rules expiring soon" in the
+  report, on stderr and in the action's job summary; `--expiry-warning-days N` sets the window, `0` turns it off.
+  Warnings never change the exit code. An expiry that isn't `YYYY-MM-DD` gets a warning naming the line, and the
+  rule keeps working with no expiry.
+- Warnings about `.driftignore` lines name the file relative to the current directory, as reports do.
+
 ## [0.11.0] - 2026-12-05
 
 ### Added

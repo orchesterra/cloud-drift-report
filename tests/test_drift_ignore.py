@@ -1,5 +1,6 @@
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,9 @@ def make_finding(spec):
 def test_shared_cases(case):
     rules = ig.parse("\n".join(case["rules"]))
     f = make_finding(case["finding"])
-    report = dr.apply_ignore(dr.Report([f], "test", "t"), rules)
+    on = date.fromisoformat(case["today"]) if "today" in case else None
+    report = dr.apply_ignore(dr.Report([f], "test", "t"), rules, on=on)
+    assert [d["rule"] for d in f.expired_rules] == case.get("expired_rules", [])
     if case["expect"] == "ignored":
         assert not report.findings and len(report.ignored) == 1
     elif case["expect"] == "kept":
@@ -139,3 +142,70 @@ def test_regenerating_keeps_existing_rules(tmp_path, monkeypatch):
     rules = ig.parse(text)
     report = dr.apply_ignore(dr.Report(dr.load_plan_file(str(PLAN)), "terraform", "t"), rules)
     assert not report.findings
+
+
+EXPIRY_RULES = """\
+aws_s3_bucket.logs  # incident 4411 cleanup, expires: 2027-03-01
+aws_iam_role_policy.*  # expires: 2027-03-10
+aws_lambda_function.gone  # expires: 2027-01-01
+aws_security_group.web  # expires: soon
+"""
+
+
+def test_expiry_problems_and_reason():
+    rules = ig.parse(EXPIRY_RULES, ".driftignore")
+    assert [(r.lineno, r.expires, r.reason) for r in rules] == [
+        (1, date(2027, 3, 1), "incident 4411 cleanup"), (2, date(2027, 3, 10), ""),
+        (3, date(2027, 1, 1), ""), (4, None, "")]
+    assert ig.expiry_problems(EXPIRY_RULES) == [(4, "soon")]
+    assert ig.parse("aws_s3_bucket.a  # owner: data; Expires: 2027-03-01.")[0].reason == "owner: data"
+    assert [(r.line, d) for r, d in ig.expiring(rules, date(2027, 2, 24), 14)] == [
+        ("aws_s3_bucket.logs", 5), ("aws_iam_role_policy.*", 14)]
+    assert ig.expiring(rules, date(2027, 2, 24), 0) == []
+    assert [r.line for r in ig.expired(rules, date(2027, 3, 1))] == ["aws_s3_bucket.logs", "aws_lambda_function.gone"]
+
+
+def test_cli_expired_and_expiring_rules(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".driftignore").write_text(EXPIRY_RULES)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ig, "today", lambda: date(2027, 3, 1))
+    out = [str(tmp_path / f"r.{x}") for x in ("json", "md", "html", "csv", "sarif")]
+    args = ["terraform", "--plan-json", str(PLAN), "--fail-on-drift"] + [a for o in out for a in ("-o", o)]
+    assert dr.main(args) == 2
+    err = capsys.readouterr().err
+    assert ".driftignore:4: expiry 'soon' is not a YYYY-MM-DD date; the rule stays on with no expiry" in err
+    assert ("warning: .driftignore:1: rule aws_s3_bucket.logs expired on 2027-03-01 (incident 4411 cleanup); "
+            "1 finding it hid is reported again.") in err
+    assert "warning: .driftignore:3: rule aws_lambda_function.gone expired on 2027-01-01; it hides nothing now" in err
+    assert "warning: .driftignore:2: rule aws_iam_role_policy.* expires on 2027-03-10, in 9 days." in err
+
+    doc = json.loads((tmp_path / "r.json").read_text())
+    back = [f for f in doc["findings"] if f.get("expired_rules")]
+    assert [f["address"] for f in back] == ["aws_s3_bucket.logs"]
+    assert back[0]["expired_rules"] == [{"file": ".driftignore", "line": 1, "rule": "aws_s3_bucket.logs",
+                                         "expires": "2027-03-01", "reason": "incident 4411 cleanup"}]
+    assert doc["expiring_rules"] == [{"file": ".driftignore", "line": 2, "rule": "aws_iam_role_policy.*",
+                                      "expires": "2027-03-10", "reason": None, "days_left": 9}]
+    assert [(r["rule"], r["findings_back"]) for r in doc["expired_rules"]] == [
+        ("aws_s3_bucket.logs", 1), ("aws_lambda_function.gone", 0)]
+    label = "Reported again: rule aws_s3_bucket.logs (.driftignore:1) expired on 2027-03-01 (incident 4411 cleanup)."
+    md = (tmp_path / "r.md").read_text()
+    assert label in md and "### .driftignore rules expiring soon" in md and "### Expired .driftignore rules" in md
+    assert "| `aws_iam_role_policy.*` | .driftignore:2 | 2027-03-10 | 9 |  |" in md
+    page = (tmp_path / "r.html").read_text()
+    assert "<span class=back>" + label + "</span>" in page and "rules expiring soon</h2>" in page
+    assert label in (tmp_path / "r.csv").read_text() and label in (tmp_path / "r.sarif").read_text()
+
+
+def test_expiry_warning_off_and_never_changes_exit_code(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".driftignore").write_text("*  # expires: 2027-03-10\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ig, "today", lambda: date(2027, 3, 1))
+    assert dr.main(["terraform", "--plan-json", str(PLAN), "--fail-on-drift", "-o", "r.md"]) == 0
+    assert "expires on 2027-03-10, in 9 days" in capsys.readouterr().err
+    assert "expiring soon" in (tmp_path / "r.md").read_text()
+    assert dr.main(["terraform", "--plan-json", str(PLAN), "--fail-on-drift", "--expiry-warning-days", "0",
+                    "-o", "r.md"]) == 0
+    assert "expires on" not in capsys.readouterr().err and "expiring" not in (tmp_path / "r.md").read_text()
+    monkeypatch.setattr(ig, "today", lambda: date(2027, 3, 10))
+    assert dr.main(["terraform", "--plan-json", str(PLAN), "--fail-on-drift", "-o", "r.md"]) == 2

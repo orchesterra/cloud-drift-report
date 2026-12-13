@@ -127,6 +127,7 @@ class Finding:
     module: str = ""        # Terraform: module path (module.x.module.y), "" for the root module
     kind: str = field(default="", repr=False)  # not-in-IaC scan: "idle" or "aws-created"; not in reports
     unit: str = ""          # Terragrunt: the unit directory the resource is planned from ("" without Terragrunt)
+    expired_rules: list[dict[str, Any]] = field(default_factory=list)  # .driftignore rules that hid it until they expired
 
 
 def split_address(address: str) -> list[str]:
@@ -583,28 +584,40 @@ def cfn_client(profile: str | None, region: str | None, args=None):
 
 # --- ignore rules ------------------------------------------------------------
 
-def apply_ignore(report: "Report", rules: list, files: list[str] | None = None) -> "Report":
-    """Move findings that .driftignore rules cover out of the report, and drop ignored attributes."""
+EXPIRY_WARNING_DAYS = 14
+
+
+def apply_ignore(report: "Report", rules: list, files: list[str] | None = None, on: Any = None,
+                 warning_days: int = EXPIRY_WARNING_DAYS) -> "Report":
+    """Move findings that .driftignore rules cover out of the report, and drop ignored attributes.
+
+    Rules past their `expires:` date (on `on`, default today in UTC) no longer match; findings they used to hide
+    stay in and name the rule. Rules expiring within `warning_days` days are listed in report.expiring.
+    """
     import drift_ignore as ignore
 
     report.ignore_files = list(files or [])
     if not rules:
         return report
+    on = on or ignore.today()
+    report.expiring = ignore.expiring(rules, on, warning_days)
+    report.expired_rules = ignore.expired(rules, on)
     kept = []
     for f in report.findings:
-        outcome = ignore.evaluate(rules, f)
+        outcome = ignore.evaluate(rules, f, on)
         if outcome.ignored:
             report.ignored.append((f, outcome.rule))
             continue
         if outcome.dropped_paths:
             f.changes = [c for c in f.changes if c.path not in outcome.dropped_paths]
             finalize(f)
+        f.expired_rules = [r.as_dict() for r in outcome.expired]
         kept.append(f)
     report.findings = kept
     if report.eol is not None:
         eol_kept = []
         for f in report.eol.findings:
-            outcome = ignore.evaluate(rules, f)
+            outcome = ignore.evaluate(rules, f, on)
             if outcome.ignored:
                 report.ignored.append((f, outcome.rule))
             else:
@@ -633,6 +646,24 @@ class Report:
     code_dir: str = ""  # Terraform directory, to point SARIF results at the code declaring a resource
     eol: Any = None  # eol.EolResult when the end-of-life check ran
     eol_only: bool = False  # --eol-only: no not-in-IaC listing
+    expiring: list[tuple[Any, int]] = field(default_factory=list)  # (drift_ignore.Rule, days left), soonest first
+    expired_rules: list[Any] = field(default_factory=list)  # drift_ignore.Rule past its expiry date
+
+    def back_count(self, rule: Any) -> int:
+        """Findings in this report that `rule` hid until it expired."""
+        key = (rule.as_dict()["file"], rule.lineno)
+        return sum(1 for f in self.findings if any((d["file"], d["line"]) == key for d in f.expired_rules))
+
+    def expiry_rows(self) -> tuple[list[list[str]], list[list[str]]]:
+        """Rows for the "Expiring soon" and "Expired" tables: rule, where, date, days left / findings back, reason."""
+        soon = [[r.line, r.where(), r.expires.isoformat(), str(d), r.reason]
+                for r, d in sorted(self.expiring, key=lambda x: (x[1], x[0].where()))]
+        gone = []
+        for r in self.expired_rules:
+            n = self.back_count(r)
+            gone.append([r.line, r.where(), r.expires.isoformat(),
+                         str(n) if n else "0 (hides nothing now; delete the rule)", r.reason])
+        return soon, gone
 
     def incomplete_line(self) -> str:
         if not self.incomplete:
@@ -677,6 +708,50 @@ class Report:
             return (f"{noun[0].upper() + noun[1:]} can be adopted into Terraform with review and approval "
                     f"in OrchesTerra ({PRODUCT_URL}).")
         return f"{noun[0].upper() + noun[1:]} can be fixed with a pull request in OrchesTerra ({PRODUCT_URL})."
+
+
+def expired_text(f: Finding) -> str:
+    """"Reported again: rule X (.driftignore:4) expired on 2027-03-01 (reason)." or ""."""
+    if not f.expired_rules:
+        return ""
+    bits = [f"rule {d['rule']} ({d['file']}:{d['line']}) expired on {d['expires']}"
+            + (f" ({d['reason']})" if d.get("reason") else "") for d in f.expired_rules]
+    return "Reported again: " + "; ".join(bits) + "."
+
+
+def _why(f: Finding) -> str:
+    return " ".join(x for x in (f.explanation, expired_text(f)) if x)
+
+
+def expiry_markdown(r: Report) -> list[str]:
+    soon, gone = r.expiry_rows()
+    out = []
+    if gone:
+        out += ["", "### Expired .driftignore rules", "",
+                "From its expiry date a rule stops matching, so what it hid is reported again.", "",
+                "| Rule | Where | Expired | Findings back | Reason |", "|---|---|---|---|---|"]
+        out += ["| " + " | ".join([f"`{_md_cell(x[0])}`"] + [_md_cell(c) for c in x[1:]]) + " |" for x in gone]
+    if soon:
+        out += ["", "### .driftignore rules expiring soon", "",
+                "| Rule | Where | Expires | Days left | Reason |", "|---|---|---|---|---|"]
+        out += ["| " + " | ".join([f"`{_md_cell(x[0])}`"] + [_md_cell(c) for c in x[1:]]) + " |" for x in soon]
+    return out
+
+
+def expiry_messages(r: Report) -> list[str]:
+    """One stderr line per expired or expiring rule."""
+    out = []
+    for rule in r.expired_rules:
+        n = r.back_count(rule)
+        why = f" ({rule.reason})" if rule.reason else ""
+        out.append(f"warning: {rule.where()}: rule {rule.line} expired on {rule.expires.isoformat()}{why}; "
+                   + (f"{n} finding{'' if n == 1 else 's'} it hid {'is' if n == 1 else 'are'} reported again."
+                      if n else "it hides nothing now, so it can be deleted."))
+    for rule, days in sorted(r.expiring, key=lambda x: (x[1], x[0].where())):
+        why = f" ({rule.reason})" if rule.reason else ""
+        out.append(f"warning: {rule.where()}: rule {rule.line} expires on {rule.expires.isoformat()}, "
+                   f"in {days} day{'' if days == 1 else 's'}{why}.")
+    return out
 
 
 def _changes_text(f: Finding, sep: str = "; ") -> str:
@@ -728,7 +803,7 @@ def render_markdown(r: Report) -> str:
         import eol
         return "\n".join([f"# End of life: {r.target}", "", f"Source: AWS account scan · Generated: {r.generated_at}"]
                          + (["", r.ignored_line()] if r.ignored else []) + eol.markdown(r.eol)[2:]
-                         + ["", "---", STAR_LINE, "", FOOTER, ""])
+                         + expiry_markdown(r) + ["", "---", STAR_LINE, "", FOOTER, ""])
     out = [f"# {'Not in IaC' if r.source == 'aws' else 'Drift report'}: {r.target}", "",
            f"Source: {'AWS account scan' if r.source == 'aws' else r.source} · Generated: {r.generated_at}", ""]
     if r.incomplete:
@@ -749,7 +824,7 @@ def render_markdown(r: Report) -> str:
         out += ["", "| Severity | Resource | Region | Type | ID or ARN | What probably happened |", "|---|---|---|---|---|---|"]
         for f in r.sorted():
             out.append("| " + " | ".join(_md_cell(x) for x in (
-                f.severity.upper(), f.address, f.location, f.type, f.physical_id, f.explanation)) + " |")
+                f.severity.upper(), f.address, f.location, f.type, f.physical_id, _why(f))) + " |")
         out += ["", r.pr_line()]
     elif r.findings:
         out += ["", "| Severity | Resource | Type | Action | Changes (before → after) | What probably happened |",
@@ -759,11 +834,12 @@ def render_markdown(r: Report) -> str:
             if trace_text(f):
                 res += f"<br>{trace_text(f)}"
             out.append("| " + " | ".join(_md_cell(x) for x in (
-                f.severity.upper(), res, f.type, f.action, _changes_text(f, "<br>"), f.explanation)) + " |")
+                f.severity.upper(), res, f.type, f.action, _changes_text(f, "<br>"), _why(f))) + " |")
         out += ["", r.pr_line()]
     if r.eol is not None:
         import eol
         out += eol.markdown(r.eol)
+    out += expiry_markdown(r)
     out += ["", "---", STAR_LINE, "", FOOTER, ""]
     return "\n".join(out)
 
@@ -781,7 +857,7 @@ def render_csv(r: Report) -> str:
         for ch in rows:
             w.writerow([f.severity, f.source, f.location, f.address, f.type, f.action, f.physical_id,
                         ch.path, "" if ch.before is None else _fmt_value(ch.before, 10_000),
-                        "" if ch.after is None else _fmt_value(ch.after, 10_000), f.explanation,
+                        "" if ch.after is None else _fmt_value(ch.after, 10_000), _why(f),
                         f.state_source, f.module])
     if r.eol is not None:
         import eol
@@ -801,6 +877,8 @@ def _finding_json(f: Finding) -> dict[str, Any]:
         d.pop("import_id")
     if not d["unit"]:
         d.pop("unit")
+    if not d["expired_rules"]:
+        d.pop("expired_rules")
     if f.source != "terraform":  # state and module only mean something for Terraform resources
         d.pop("state_source")
         d.pop("module")
@@ -827,6 +905,9 @@ def render_json(r: Report) -> str:
         "end_of_life": _eol_json(r),
         "ignored": [{"type": f.type, "address": f.address, "physical_id": f.physical_id, "location": f.location,
                      "rule": rule} for f, rule in r.ignored] or None,
+        "expired_rules": [dict(rule.as_dict(), findings_back=r.back_count(rule)) for rule in r.expired_rules] or None,
+        "expiring_rules": [rule.as_dict(None) | {"days_left": days}
+                           for rule, days in sorted(r.expiring, key=lambda x: (x[1], x[0].where()))] or None,
         "note": r.pr_line() or None, "footer": FOOTER,
     }
     return json.dumps({k: v for k, v in doc.items() if v is not None}, indent=2, default=str) + "\n"
@@ -856,13 +937,14 @@ code{font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;backg
 ul.ch{margin:0;padding:0;list-style:none}ul.ch li{margin:0 0 4px}.arrow{color:var(--muted)}.type{color:var(--muted);font-size:13px}
 .warn{background:var(--med-bg);color:var(--ink);border:1px solid var(--med);border-radius:10px;padding:12px 16px;margin:0 0 24px}
 .ok{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px}
+.back{display:block;margin-top:6px;color:var(--med);font-size:13px}h2{font-size:17px;margin:28px 0 8px}
 .note{margin:16px 0 0}.note a,footer a{color:var(--accent)}footer{margin-top:32px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
 """
 
 _HTML_JS = """
 document.querySelectorAll('.filters button').forEach(b=>b.addEventListener('click',()=>{
 document.querySelectorAll('.filters button').forEach(x=>x.setAttribute('aria-pressed',x===b));
-const s=b.dataset.sev;document.querySelectorAll('tbody tr').forEach(r=>{r.hidden=s!=='all'&&r.dataset.sev!==s;});}));
+const s=b.dataset.sev;document.querySelectorAll('tbody tr[data-sev]').forEach(r=>{r.hidden=s!=='all'&&r.dataset.sev!==s;});}));
 """
 
 
@@ -894,7 +976,8 @@ def render_html(r: Report) -> str:
         rows.append(
             f"<tr data-sev={f.severity}><td><span class='sev {f.severity}'>{f.severity.upper()}</span></td>"
             f"<td><code>{e(f.address)}</code>{where}<div class=type>{e(f.type)}</div></td>"
-            f"<td>{e(f.action)}</td><td>{ch}</td><td>{e(f.explanation)}</td></tr>")
+            f"<td>{e(f.action)}</td><td>{ch}</td><td>{e(f.explanation)}"
+            + (f"<span class=back>{e(expired_text(f))}</span>" if f.expired_rules else "") + "</td></tr>")
     checked = f"<p class=meta>{e(coverage_line(r.coverage))}</p>" if r.coverage else ""
     if r.checked:
         checked += "<p class=meta>Stacks checked: " + ", ".join(f"{e(k)} ({e(v)})" for k, v in r.checked.items()) + "</p>"
@@ -923,6 +1006,7 @@ def render_html(r: Report) -> str:
         import eol
         section = eol.html_section(r.eol)
         body = checked + section if r.eol_only else body + section
+    body += expiry_html(r)
     footer_html = f"{_linkify(STAR_LINE)}<br>{_linkify(FOOTER)}"
     return (
         "<!doctype html><html lang=en><head><meta charset=utf-8>"
@@ -932,6 +1016,22 @@ def render_html(r: Report) -> str:
         f"<p class=meta>{e('AWS account scan' if r.source == 'aws' else r.source.title())} · generated {e(r.generated_at)} · read-only check by cloud-drift-report {__version__}</p>"
         + (f"<p class=warn role=alert><strong>Warning:</strong> {e(r.incomplete_line())}</p>" if r.incomplete else "")
         + f"{body}<footer>{footer_html}</footer></main><script>{_HTML_JS}</script></body></html>\n")
+
+
+def expiry_html(r: Report) -> str:
+    e = html.escape
+    soon, gone = r.expiry_rows()
+    out = ""
+    for title, rows, head in (
+            ("Expired .driftignore rules", gone, ("Expired", "Findings back")),
+            (".driftignore rules expiring soon", soon, ("Expires", "Days left"))):
+        if not rows:
+            continue
+        out += (f"<h2>{e(title)}</h2><div class=wrap><table><thead><tr><th>Rule</th><th>Where</th>"
+                f"<th>{head[0]}</th><th>{head[1]}</th><th>Reason</th></tr></thead><tbody>"
+                + "".join(f"<tr><td><code>{e(x[0])}</code></td>" + "".join(f"<td>{e(c)}</td>" for c in x[1:]) + "</tr>"
+                          for x in rows) + "</tbody></table></div>")
+    return out
 
 
 def render_driftignore(r: Report) -> str:
@@ -1131,7 +1231,7 @@ def _sarif_message(f: Finding) -> str:
     text = f"{f.severity.upper()}: {f.address}{where} ({f.type}) {f.action}: {_changes_text(f)}."
     if trace_text(f):
         text += f" {trace_text(f)[0].upper()}{trace_text(f)[1:]}."
-    return f"{text} {f.explanation}".strip()
+    return f"{text} {_why(f)}".strip()
 
 
 def render_sarif(r: Report) -> str:
@@ -1320,6 +1420,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="ignore rules (driftctl .driftignore syntax); may repeat "
                              "(default: .driftignore in --dir and in the current directory)")
     common.add_argument("--no-ignore", action="store_true", help="report everything, ignoring any .driftignore")
+    common.add_argument("--expiry-warning-days", type=int, default=EXPIRY_WARNING_DAYS, metavar="N",
+                        help="list .driftignore rules that expire within N days (`# expires: YYYY-MM-DD`); "
+                             f"0 turns the list off (default {EXPIRY_WARNING_DAYS})")
     common.add_argument("--share", action="store_true",
                         help="upload the report to OrchesTerra and print a private link to send your team "
                              "(asks first in a terminal; the link expires in 30 days)")
@@ -1578,6 +1681,11 @@ def run_eol(args, session, regions: list[str], prices, account: str | None = Non
                   eol_only=bool(getattr(args, "eol_only", False)))
 
 
+def _shown_path(path: str) -> str:
+    rel = os.path.relpath(path)
+    return os.path.basename(path) if rel.startswith("..") else rel
+
+
 def ignore_files(args) -> list[str]:
     """--ignore files (which must exist), else .driftignore in --dir and the current directory."""
     if args.ignore:
@@ -1727,16 +1835,18 @@ def main(argv: list[str] | None = None) -> int:
         import drift_ignore as ignore
 
         try:
-            rules, used = ignore.load(ignore_files(args), warn=lambda m: print(f"warning: {m}", file=sys.stderr))
+            # Relative names in reports and messages, so they never show a home directory.
+            rules, used = ignore.load(ignore_files(args), warn=lambda m: print(f"warning: {m}", file=sys.stderr),
+                                      name=_shown_path)
         except OSError as exc:
             print(f"error: could not read ignore file: {exc}", file=sys.stderr)
             return 1
-        # Relative names in reports, so they never show a home directory.
-        apply_ignore(report, rules, [os.path.relpath(u) if not os.path.relpath(u).startswith("..")
-                                     else os.path.basename(u) for u in used])
+        apply_ignore(report, rules, [_shown_path(u) for u in used], warning_days=args.expiry_warning_days)
         report.ignore_text = "\n".join(open(u, encoding="utf-8").read().rstrip("\n") for u in used)
         if report.ignored:
             print(report.ignored_line(), file=sys.stderr)
+        for line in expiry_messages(report):
+            print(line, file=sys.stderr)
 
     c = report.counts()
     json_paths = []
