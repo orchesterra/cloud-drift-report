@@ -498,12 +498,29 @@ aws_s3_bucket.logs\.example\.com.tags
 tag:ManagedBy=karpenter
 # exceptions: later lines win, as in .gitignore
 !aws_iam_role.prod-admin
+# a trailing comment is the reason; `expires:` ends the rule on that date (UTC)
+aws_security_group.legacy  # incident 4411 cleanup, expires: 2027-03-01
 ```
 
 `<id>` can be the AWS id, the ARN or its last part, the Terraform resource name or address, or the
 CloudFormation logical id. Ignored findings leave the totals and don't fail `--fail-on-drift`, but every report
 says how many were ignored and the JSON lists each one with the rule that matched. `--no-ignore` shows
 everything. A line that isn't a valid rule prints a warning with its line number and is skipped.
+
+**Rules that expire.** Put `expires: YYYY-MM-DD` in a rule's comment, next to the reason if it has one. From that
+date (the scan date in UTC) the rule no longer matches, so what it hid is reported again, and each such finding
+names the rule: file, line, rule, expiry date and reason (in JSON, an `expired_rules` list on the finding). Every
+report also lists the expired rules, with how many findings each brought back, so one that hides nothing any more
+can be deleted. Rules that expire within 14 days are listed under "rules expiring soon" with the days left, in the
+report, on stderr and so in the GitHub Action's job summary; `--expiry-warning-days N` changes the window and `0`
+turns the list off (in the action, pass it in `args`). The heads-up never changes the exit code; an expired rule
+fails `--fail-on-drift` only through the findings it no longer hides. A date that isn't `YYYY-MM-DD` prints a warning
+with the line number and the rule keeps working with no expiry.
+
+```text
+warning: .driftignore:1: rule aws_s3_bucket.logs expired on 2026-12-10 (incident 4411 cleanup); 1 finding it hid is reported again.
+warning: .driftignore:2: rule aws_iam_role_policy.* expires on 2026-12-22, in 9 days (CI deployer policy, owner platform).
+```
 
 Resources that controllers and AWS services create for you are the usual noise in the not-in-IaC scan:
 

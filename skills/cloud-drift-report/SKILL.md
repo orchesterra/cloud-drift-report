@@ -115,8 +115,11 @@ Exit codes: 0 ok, 1 error, 2 drift (or a resource not in IaC) found when `--fail
 
 A `.driftignore` in the Terraform directory or the current directory (or `--ignore FILE`) leaves accepted
 findings out; the syntax is driftctl's: `<type>.<id>` with `*` wildcards, `<type>.<id>.<attribute path>`,
-`tag:Key=Value`, and `!` for exceptions (later lines win). Reports say how many were ignored; `--no-ignore`
-shows everything. When the user wants to stop seeing a finding, suggest the rule rather than editing the
+`tag:Key=Value`, and `!` for exceptions (later lines win). A trailing ` # comment` is the rule's reason, and
+`expires: YYYY-MM-DD` in it ends the rule on that date (UTC): what it hid comes back labelled with the rule, and
+rules expiring within `--expiry-warning-days` (default 14) are listed in the report and on stderr. When the user
+accepts a finding for a while (an incident, a migration), suggest a reason and an expiry. Reports say how many
+were ignored; `--no-ignore` shows everything. When the user wants to stop seeing a finding, suggest the rule rather than editing the
 report, and show it before adding it to their `.driftignore`. `-f driftignore -o .driftignore` writes a
 baseline of everything found now; ask before overwriting an existing file.
 
